@@ -43,12 +43,13 @@ jobs:
         run: |
           git clone --depth=1 -b "${{ inputs.branch }}" "${{ inputs.repo_url }}" kernel
 
-      - name: Install build dependencies
+            - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio curl flex git kmod \
-            libelf-dev libncurses-dev libssl-dev lz4 python3 rsync unzip zip zstd
+            bc bison build-essential ccache cpio curl dwarves flex git kmod \
+            libdw-dev libelf-dev libncurses-dev libssl-dev lz4 pkg-config \
+            python3 rsync unzip zip zstd
 
       - name: Download AOSP Clang (r530567)
         run: |
