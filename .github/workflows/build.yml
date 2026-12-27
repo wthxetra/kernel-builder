@@ -51,12 +51,31 @@ jobs:
             libdw-dev libelf-dev libncurses-dev libssl-dev lz4 pkg-config \
             python3 rsync unzip zip zstd
 
+      - name: Cache AOSP Clang
+        id: cache-clang
+        uses: actions/cache@v4
+        with:
+          path: ~/clang
+          key: aosp-clang-r530567
+
       - name: Download AOSP Clang (r530567)
+        if: steps.cache-clang.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$HOME/clang"
           curl -fsSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r530567.tar.gz" \
             | tar -xz -C "$HOME/clang"
-          echo "$HOME/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Add Clang to PATH
+        run: echo "$HOME/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ inputs.branch }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ inputs.branch }}-
+            ccache-
 
       - name: Build GKI Image (gki_defconfig)
         working-directory: kernel
@@ -67,12 +86,17 @@ jobs:
           LLVM_IAS: "1"
           CROSS_COMPILE: aarch64-linux-gnu-
           LOCALVERSION: "-Aether"
+          CCACHE_DIR: /home/runner/.ccache
+          CCACHE_COMPRESS: "1"
         run: |
           set -o pipefail
+          ccache -M 2G
+          ccache -z
           make O=out gki_defconfig 2>&1 | tee ../build.log
           ./scripts/config --file out/.config -d DEBUG_INFO_BTF -d DEBUG_INFO_BTF_MODULES
           make O=out olddefconfig 2>&1 | tee -a ../build.log
-          make -j"$(nproc --all)" O=out Image 2>&1 | tee -a ../build.log
+          make -j"$(nproc --all)" O=out CC="ccache clang" Image 2>&1 | tee -a ../build.log
+          ccache -s
 
       - name: Package AnyKernel3 zip
         if: ${{ !inputs.dry_run }}
