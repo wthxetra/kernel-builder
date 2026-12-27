@@ -70,6 +70,8 @@ jobs:
         run: |
           set -o pipefail
           make O=out gki_defconfig 2>&1 | tee ../build.log
+          ./scripts/config --file out/.config -d DEBUG_INFO_BTF -d DEBUG_INFO_BTF_MODULES
+          make O=out olddefconfig 2>&1 | tee -a ../build.log
           make -j"$(nproc --all)" O=out Image 2>&1 | tee -a ../build.log
 
       - name: Package AnyKernel3 zip
@@ -100,4 +102,3 @@ jobs:
             kernel/out/arch/arm64/boot/Image
             Aether-6.12.30-android16-5-AnyKernel3.zip
           if-no-files-found: warn
-          
