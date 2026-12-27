@@ -1,0 +1,101 @@
+name: Build Aether GKI 6.12
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo_url:
+        description: 'Kernel repository URL'
+        type: string
+        default: 'https://github.com/wthxetra/aether-kernel.git'
+      branch:
+        description: 'Branch or tag to clone'
+        type: string
+        default: 'main'
+      dry_run:
+        description: 'Only verify config & build Image (skip AnyKernel3)'
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Reclaim runner disk space
+        uses: mathio/gha-cleanup@v1
+        with:
+          remove-browsers: true
+          verbose: true
+
+      - name: Enable 8GB swap
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          df -h /
+          free -h
+
+      - name: Clone kernel repository
+        run: |
+          git clone --depth=1 -b "${{ inputs.branch }}" "${{ inputs.repo_url }}" kernel
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex git kmod \
+            libelf-dev libncurses-dev libssl-dev lz4 python3 rsync unzip zip zstd
+
+      - name: Download AOSP Clang (r530567)
+        run: |
+          mkdir -p "$HOME/clang"
+          curl -fsSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r530567.tar.gz" \
+            | tar -xz -C "$HOME/clang"
+          echo "$HOME/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Build GKI Image (gki_defconfig)
+        working-directory: kernel
+        env:
+          ARCH: arm64
+          SUBARCH: arm64
+          LLVM: "1"
+          LLVM_IAS: "1"
+          CROSS_COMPILE: aarch64-linux-gnu-
+          LOCALVERSION: "-Aether"
+        run: |
+          set -o pipefail
+          make O=out gki_defconfig 2>&1 | tee ../build.log
+          make -j"$(nproc --all)" O=out Image 2>&1 | tee -a ../build.log
+
+      - name: Package AnyKernel3 zip
+        if: ${{ !inputs.dry_run }}
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git anykernel3
+          rm -rf anykernel3/.git anykernel3/README.md
+          cp kernel/out/arch/arm64/boot/Image anykernel3/Image
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' anykernel3/anykernel.sh
+          sed -i 's/block=.*/block=auto;/g' anykernel3/anykernel.sh
+          sed -i 's/is_slot_device=.*/is_slot_device=auto;/g' anykernel3/anykernel.sh
+          cd anykernel3
+          zip -r9 ../Aether-6.12.30-android16-5-AnyKernel3.zip ./*
+
+      - name: Upload build log (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-gki-6.12.30
+          path: |
+            kernel/out/arch/arm64/boot/Image
+            Aether-6.12.30-android16-5-AnyKernel3.zip
+          if-no-files-found: warn
